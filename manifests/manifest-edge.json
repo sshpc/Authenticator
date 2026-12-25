@@ -49,14 +49,15 @@
     },
     "permissions": [
         "activeTab",
+        "tabs",
         "storage",
         "identity",
         "alarms",
-        "scripting"
+        "scripting",
+        "contextMenus"
     ],
     "optional_permissions": [
-        "clipboardWrite",
-        "contextMenus"
+        "clipboardWrite"
     ],
     "optional_host_permissions": [
         "https://www.google.com/",

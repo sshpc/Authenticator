@@ -4,11 +4,12 @@ import { EntryStorage, ManagedStorage } from "./models/storage";
 import { Dropbox, Drive, OneDrive } from "./models/backup";
 import {
   getSiteName,
+  getSiteNameFromTab,
   getMatchedEntries,
   getCurrentTab,
   okToInjectContentScript,
 } from "./utils";
-import { CodeState } from "./models/otp";
+import { CodeState, OTPEntry } from "./models/otp";
 
 import { getOTPAuthPerLineFromOPTAuthMigration } from "./models/migration";
 import { isChrome, isFirefox } from "./browser";
@@ -547,51 +548,270 @@ async function setAutolock() {
   }
 }
 
-async function updateContextMenu() {
-  chrome.permissions.contains(
-    {
-      permissions: ["contextMenus"],
-    },
-    (result) => {
-      if (result) {
-        if (UserSettings.items.enableContextMenu === true) {
-          chrome.contextMenus.removeAll();
-          chrome.contextMenus.create({
-            id: "otpContextMenu",
-            title: chrome.i18n.getMessage("extName"),
-            contexts: ["all"],
-          });
-          chrome.contextMenus.onClicked.addListener((info, tab) => {
-            let popupUrl = "view/popup.html?popup=true";
-            if (tab && tab.url && tab.title) {
-              popupUrl +=
-                "&url=" +
-                encodeURIComponent(tab.url) +
-                "&title=" +
-                encodeURIComponent(tab.title);
-            }
-            let windowType;
-            if (isFirefox) {
-              windowType = "detached_panel";
-            } else {
-              windowType = "panel";
-            }
-            chrome.windows.create({
-              url: chrome.runtime.getURL(popupUrl),
-              type: windowType as chrome.windows.createTypeEnum,
-              height: 400,
-              width: 320,
-            });
+const CONTEXT_MENU_ROOT = "otpContextMenu";
+const CONTEXT_MENU_ENTRY_PREFIX = "otpEntry|";
+const CONTEXT_MENU_OPEN = "otpOpenPopup";
+const CONTEXT_MENU_LOCKED = "otpLocked";
+const CONTEXT_MENU_NO_MATCH = "otpNoMatch";
+const CONTEXT_MENU_SEPARATOR = "otpSeparator";
 
-            // https://stackoverflow.com/a/56483156
-            return true;
-          });
-        } else {
-          chrome.contextMenus.removeAll();
-        }
-      }
-    }
-  );
+function removeContextMenu(): Promise<void> {
+  return new Promise((resolve) => {
+    chrome.contextMenus.removeAll(() => resolve());
+  });
 }
 
-updateContextMenu();
+function createContextMenuItem(props: chrome.contextMenus.CreateProperties) {
+  chrome.contextMenus.create(props, () => {
+    // Ignore duplicate id errors caused by concurrent rebuilds.
+    void chrome.runtime.lastError;
+  });
+}
+
+function getEntryMenuTitle(entry: OTPEntry): string {
+  const issuer = (entry.issuer || "").trim();
+  const account = (entry.account || "").trim();
+  if (issuer && account) {
+    return `${issuer} (${account})`;
+  }
+  return issuer || account || entry.hash.slice(0, 8);
+}
+
+async function getContextMenuState(
+  tab: chrome.tabs.Tab | undefined
+): Promise<{ locked: boolean; entries: OTPEntry[] }> {
+  const { cachedPassphrase, cachedKeyId } = await chrome.storage.session.get();
+  if (!tab) {
+    return { locked: false, entries: [] };
+  }
+
+  const entries = await EntryStorage.get();
+  const encryption = cachedPassphrase
+    ? new Encryption(cachedPassphrase, cachedKeyId)
+    : undefined;
+
+  for (const entry of entries) {
+    // Legacy (v2) entries cannot be decrypted in the background because their
+    // key is not cached; skip them.
+    if (entry.encSecret) {
+      continue;
+    }
+    if (entry.keyId) {
+      if (!encryption) {
+        continue;
+      }
+      if (cachedKeyId && entry.keyId !== cachedKeyId) {
+        continue;
+      }
+      entry.applyEncryption(encryption);
+    }
+  }
+
+  // Only report the extension as locked when some stored entry actually needs
+  // the cached passphrase to be decrypted. Entries saved without encryption
+  // (or a stale key record with no encrypted entries) must still be listed.
+  const locked =
+    !cachedPassphrase &&
+    entries.some((entry) => Boolean(entry.encData || entry.encSecret));
+  const siteName = getSiteNameFromTab(tab);
+  const matched = getMatchedEntries(siteName, entries);
+  return {
+    locked,
+    entries: matched ? (matched as OTPEntry[]) : [],
+  };
+}
+
+async function getActiveTabForContextMenu(): Promise<
+  chrome.tabs.Tab | undefined
+> {
+  const tabs = await chrome.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+  });
+  if (tabs.length > 0) {
+    return tabs[0];
+  }
+  return getCurrentTab();
+}
+
+async function updateContextMenu() {
+  if (!chrome.contextMenus) {
+    return;
+  }
+
+  const hasPermission = await chrome.permissions.contains({
+    permissions: ["contextMenus"],
+  });
+
+  if (!hasPermission) {
+    return;
+  }
+
+  await removeContextMenu();
+
+  if (UserSettings.items.enableContextMenu !== true) {
+    return;
+  }
+
+  const tab = await getActiveTabForContextMenu();
+  const { locked, entries } = await getContextMenuState(tab);
+
+  createContextMenuItem({
+    id: CONTEXT_MENU_ROOT,
+    title: chrome.i18n.getMessage("extName"),
+    contexts: ["all"],
+  });
+
+  if (locked) {
+    createContextMenuItem({
+      id: CONTEXT_MENU_LOCKED,
+      parentId: CONTEXT_MENU_ROOT,
+      title: chrome.i18n.getMessage("context_menu_unlock_required"),
+      contexts: ["all"],
+      enabled: false,
+    });
+  } else if (entries.length === 0) {
+    createContextMenuItem({
+      id: CONTEXT_MENU_NO_MATCH,
+      parentId: CONTEXT_MENU_ROOT,
+      title: chrome.i18n.getMessage("context_menu_no_matches"),
+      contexts: ["all"],
+      enabled: false,
+    });
+  } else {
+    for (const entry of entries) {
+      createContextMenuItem({
+        id: `${CONTEXT_MENU_ENTRY_PREFIX}${entry.hash}`,
+        parentId: CONTEXT_MENU_ROOT,
+        title: getEntryMenuTitle(entry),
+        contexts: ["all"],
+      });
+    }
+  }
+
+  createContextMenuItem({
+    id: CONTEXT_MENU_SEPARATOR,
+    parentId: CONTEXT_MENU_ROOT,
+    type: "separator",
+    contexts: ["all"],
+  });
+
+  createContextMenuItem({
+    id: CONTEXT_MENU_OPEN,
+    parentId: CONTEXT_MENU_ROOT,
+    title: chrome.i18n.getMessage("context_menu_open"),
+    contexts: ["all"],
+  });
+}
+
+let contextMenuUpdateTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleContextMenuUpdate() {
+  if (contextMenuUpdateTimer) {
+    clearTimeout(contextMenuUpdateTimer);
+  }
+  contextMenuUpdateTimer = setTimeout(() => {
+    contextMenuUpdateTimer = undefined;
+    updateContextMenu();
+  }, 250);
+}
+
+function openPopupWindow(tab: chrome.tabs.Tab | undefined) {
+  let popupUrl = "view/popup.html?popup=true";
+  if (tab && tab.url && tab.title) {
+    popupUrl +=
+      "&url=" +
+      encodeURIComponent(tab.url) +
+      "&title=" +
+      encodeURIComponent(tab.title);
+  }
+  let windowType;
+  if (isFirefox) {
+    windowType = "detached_panel";
+  } else {
+    windowType = "panel";
+  }
+  chrome.windows.create({
+    url: chrome.runtime.getURL(popupUrl),
+    type: windowType as chrome.windows.createTypeEnum,
+    height: 400,
+    width: 320,
+  });
+}
+
+async function fillEntryCode(tab: chrome.tabs.Tab | undefined, hash: string) {
+  if (!tab || !okToInjectContentScript(tab)) {
+    return;
+  }
+
+  const { cachedPassphrase, cachedKeyId } = await chrome.storage.session.get();
+
+  const entries = await EntryStorage.get();
+  const entry = entries.find((item) => item.hash === hash);
+  if (!entry) {
+    return;
+  }
+
+  if (entry.keyId) {
+    if (!cachedPassphrase) {
+      return;
+    }
+    if (cachedKeyId && entry.keyId !== cachedKeyId) {
+      return;
+    }
+    entry.applyEncryption(new Encryption(cachedPassphrase, cachedKeyId));
+  }
+  entry.generate();
+
+  if (entry.code === CodeState.Encrypted || entry.code === CodeState.Invalid) {
+    return;
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    files: ["/dist/content.js"],
+  });
+  await chrome.scripting.insertCSS({
+    target: { tabId: tab.id },
+    files: ["/css/content.css"],
+  });
+
+  chrome.tabs.sendMessage(tab.id, {
+    action: "pastecode",
+    code: entry.code,
+  });
+}
+
+if (chrome.contextMenus) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (typeof info.menuItemId !== "string") {
+      return;
+    }
+    if (info.menuItemId === CONTEXT_MENU_OPEN) {
+      openPopupWindow(tab);
+      return;
+    }
+    if (info.menuItemId.startsWith(CONTEXT_MENU_ENTRY_PREFIX)) {
+      const hash = info.menuItemId.substring(CONTEXT_MENU_ENTRY_PREFIX.length);
+      fillEntryCode(tab, hash);
+    }
+  });
+}
+
+chrome.tabs.onActivated.addListener(() => {
+  scheduleContextMenuUpdate();
+});
+
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
+  if (changeInfo.url || changeInfo.title || changeInfo.status === "complete") {
+    scheduleContextMenuUpdate();
+  }
+});
+
+chrome.storage.onChanged.addListener((_changes, areaName) => {
+  if (areaName === "local" || areaName === "sync" || areaName === "session") {
+    scheduleContextMenuUpdate();
+  }
+});
+
+UserSettings.updateItems().then(() => updateContextMenu());

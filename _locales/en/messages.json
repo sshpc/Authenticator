@@ -455,6 +455,15 @@
   "enable_context_menu": {
     "message": "Add to context menu"
   },
+  "context_menu_unlock_required": {
+    "message": "Unlock Authenticator to see matching accounts"
+  },
+  "context_menu_no_matches": {
+    "message": "No matching accounts for this site"
+  },
+  "context_menu_open": {
+    "message": "Open Authenticator"
+  },
   "no_entires": {
     "message": "No accounts to display. Add your first account now."
   },

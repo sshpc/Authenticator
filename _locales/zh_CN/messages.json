@@ -455,6 +455,15 @@
   "enable_context_menu": {
     "message": "添加到右键菜单"
   },
+  "context_menu_unlock_required": {
+    "message": "请先解锁 Authenticator 以显示匹配的账户"
+  },
+  "context_menu_no_matches": {
+    "message": "当前网站没有匹配的账户"
+  },
+  "context_menu_open": {
+    "message": "打开 Authenticator"
+  },
   "no_entires": {
     "message": "没有可显示的账户。现在添加您的第一个账户。"
   },

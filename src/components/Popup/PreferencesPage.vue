@@ -143,7 +143,7 @@ export default Vue.extend({
     },
     isSupported: {
       get(): boolean {
-        return !isFirefox && !isSafari;
+        return !isSafari;
       },
     },
   },
