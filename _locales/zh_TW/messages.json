@@ -455,6 +455,15 @@
   "enable_context_menu": {
     "message": "加到右鍵選單"
   },
+  "context_menu_unlock_required": {
+    "message": "請先解鎖 Authenticator 以顯示符合的帳號"
+  },
+  "context_menu_no_matches": {
+    "message": "目前網站沒有符合的帳號"
+  },
+  "context_menu_open": {
+    "message": "開啟 Authenticator"
+  },
   "no_entires": {
     "message": "帳號不存在，請新增帳號。"
   },
@@ -520,5 +529,8 @@
   },
   "activate_auto_filter": {
     "message": "Warning: Smart filter loosely matches the domain name to an account. Always verify that you are on the correct website before entering a code!"
+  },
+  "context_menu_code": {
+    "message": "驗證碼"
   }
 }

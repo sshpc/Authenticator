@@ -1,6 +1,9 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [dev, release]
+  pull_request:
 
 jobs:
   style:
@@ -8,54 +11,85 @@ jobs:
     name: Style checks
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
       - name: Setup Node.js environment
-        uses: actions/setup-node@v2.1.2
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
 
       - name: Install dependencies
-        run: |
-          npm i prettier
+        run: npm ci
 
       - name: Prettier
-        run: ./node_modules/prettier/bin-prettier.js --check ./src/* ./src/**/* ./src/**/**/* ./sass/*.scss
+        run: ./node_modules/.bin/prettier --check "./src/**/*.{ts,vue}" "./sass/*.scss"
+
+      - name: ESLint
+        run: ./node_modules/.bin/eslint . --ext .js,.ts
 
   build:
     runs-on: ubuntu-latest
     name: Build ${{ matrix.platform }}
 
     strategy:
+      fail-fast: false
       matrix:
-        platform: ["chrome", "firefox"]
+        platform: ["chrome", "firefox", "edge"]
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
       - name: Setup Node.js environment
-        uses: actions/setup-node@v2.1.2
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run ${{ matrix.platform }}
-  run-tests:
-    runs-on: ubuntu-latest
-    name: Run tests
-    needs: [build]
-
-    steps:
-      - uses: actions/checkout@v2
-
-      - name: Setup Node.js environment
-        uses: actions/setup-node@v2.1.2
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
         env:
           PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
 
-      - name: Test code
-        uses: mymindstorm/puppeteer-headful@8f745c770f7f4c0f9f332d7c43a775f90e53779a
+      - name: Build
+        run: npm run ${{ matrix.platform }}
+
+      - name: Package extension
+        run: |
+          cd ${{ matrix.platform }}
+          zip -r ../authenticator-${{ matrix.platform }}.zip .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          args: npm test
+          name: authenticator-${{ matrix.platform }}
+          path: authenticator-${{ matrix.platform }}.zip
+
+  run-tests:
+    runs-on: ubuntu-latest
+    name: Run tests
+    needs: [build]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
+
+      - name: Install Chrome for testing
+        run: npx puppeteer browsers install chrome
+
+      - name: Run tests
+        run: xvfb-run -a npm test
+        env:
+          CI: true
+          LANG: en_US.UTF-8
+          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"

@@ -1,24 +1,7 @@
-export async function getSiteName() {
-  const tab = await getCurrentTab();
-  const query = new URLSearchParams(document.location.search.substring(1));
-
-  let title: string | null;
-  let url: string | null;
-  const titleFromQuery = query.get("title");
-  const urlFromQuery = query.get("url");
-
-  if (titleFromQuery && urlFromQuery) {
-    title = decodeURIComponent(titleFromQuery);
-    url = decodeURIComponent(urlFromQuery);
-  } else {
-    if (!tab) {
-      return [null, null];
-    }
-
-    title = tab.title?.replace(/[^a-z0-9]/gi, "").toLowerCase() ?? null;
-    url = tab.url ?? null;
-  }
-
+export function getSiteNameFromTitleAndUrl(
+  title: string | null,
+  url: string | null
+): Array<string | null> {
   if (!url) {
     return [title, null];
   }
@@ -66,6 +49,37 @@ export async function getSiteName() {
   nameFromDomain = nameFromDomain.replace(/-/g, "").toLowerCase();
 
   return [title, nameFromDomain, hostname];
+}
+
+export function getSiteNameFromTab(
+  tab: Pick<chrome.tabs.Tab, "title" | "url">
+): Array<string | null> {
+  const title = tab.title?.replace(/[^a-z0-9]/gi, "").toLowerCase() ?? null;
+  return getSiteNameFromTitleAndUrl(title, tab.url ?? null);
+}
+
+export async function getSiteName() {
+  const tab = await getCurrentTab();
+  const query = new URLSearchParams(document.location.search.substring(1));
+
+  let title: string | null;
+  let url: string | null;
+  const titleFromQuery = query.get("title");
+  const urlFromQuery = query.get("url");
+
+  if (titleFromQuery && urlFromQuery) {
+    title = decodeURIComponent(titleFromQuery);
+    url = decodeURIComponent(urlFromQuery);
+  } else {
+    if (!tab) {
+      return [null, null];
+    }
+
+    title = tab.title?.replace(/[^a-z0-9]/gi, "").toLowerCase() ?? null;
+    url = tab.url ?? null;
+  }
+
+  return getSiteNameFromTitleAndUrl(title, url);
 }
 
 export function getMatchedEntries(
